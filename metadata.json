@@ -1,0 +1,6 @@
+{
+  "name": "ZTE H298A Modem Yöneticisi",
+  "description": "ZTE ZXHN H298A modemini yerel ağ üzerinden yöneten, internet bağlantı kontrolü ve tek dokunuşla yeniden başlatma sunan mobil uygulama.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
