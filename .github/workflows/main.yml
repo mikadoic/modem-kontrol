@@ -12,10 +12,10 @@ jobs:
       - name: Projeyi Cek
         uses: actions/checkout@v4
 
-      - name: Node.js Kur
+      - name: Node.js 24 Kur
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Paketleri Yukle ve Web Derle
         run: |
@@ -24,13 +24,15 @@ jobs:
 
       - name: Capacitor Android Hazirla
         run: |
+          rm -rf android
+          npx cap add android
           npx cap sync android
 
-      - name: Java 17 Kur
+      - name: Java 21 Kur
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: APK Derle
         run: |
