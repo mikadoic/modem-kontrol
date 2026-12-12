@@ -1,4 +1,33 @@
+export type RouterModel = 'zte_h298a' | 'tplink_w8961n';
+
+export interface RouterModelOption {
+  id: RouterModel;
+  shortLabel: string;
+  label: string;
+  firmwareLabel: string;
+}
+
+export const ROUTER_MODEL_OPTIONS: RouterModelOption[] = [
+  {
+    id: 'zte_h298a',
+    shortLabel: 'ZTE H298A',
+    label: 'ZTE ZXHN H298A (TTN.27)',
+    firmwareLabel: 'TTN.27 XML',
+  },
+  {
+    id: 'tplink_w8961n',
+    shortLabel: 'TP-Link TD-W8961N',
+    label: 'TP-Link (TD-W8961N - rpSys)',
+    firmwareLabel: 'rpSys / Login_Form',
+  },
+];
+
+export function getRouterModelOption(model: RouterModel): RouterModelOption {
+  return ROUTER_MODEL_OPTIONS.find((item) => item.id === model) ?? ROUTER_MODEL_OPTIONS[0];
+}
+
 export interface RouterSettings {
+  model: RouterModel;
   ipAddress: string;
   username: string;
   password: string;

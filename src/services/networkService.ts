@@ -1,9 +1,9 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { ConnectionStatusInfo } from '../types/router';
 
-const PRIMARY_CHECK_URL = 'https://1.1.1';
+const PRIMARY_CHECK_URL = 'https://1.1.1.1';
 const FALLBACK_CHECK_URL = 'https://1.1.1.1/cdn-cgi/trace';
-const REQUEST_TIMEOUT_MS = 5000;
+const REQUEST_TIMEOUT_MS = 3000;
 
 export async function checkInternetConnection(): Promise<ConnectionStatusInfo> {
   const startedAt = performance.now();
@@ -31,7 +31,6 @@ export async function checkInternetConnection(): Promise<ConnectionStatusInfo> {
         };
       }
     } catch {
-      // Try 1.1.1.1 if strict Android HttpURLConnection rejects shorthand 1.1.1
       try {
         const fallbackResponse = await CapacitorHttp.get({
           url: FALLBACK_CHECK_URL,
@@ -44,7 +43,7 @@ export async function checkInternetConnection(): Promise<ConnectionStatusInfo> {
             state: 'online',
             checkedAt: timestamp,
             latencyMs: Math.round(performance.now() - startedAt),
-            targetUrl: 'https://1.1.1.1',
+            targetUrl: PRIMARY_CHECK_URL,
             errorDetail: null,
           };
         }
@@ -60,7 +59,7 @@ export async function checkInternetConnection(): Promise<ConnectionStatusInfo> {
     }
   }
 
-  // Web environment fallback: probe https://1.1.1 (with CORS-safe no-cors probe if CapacitorHttp hits browser CORS)
+  // Web environment fallback: attempt CapacitorHttp first, then CORS-safe no-cors probe with 3000 ms timeout
   try {
     const res = await CapacitorHttp.get({
       url: PRIMARY_CHECK_URL,
@@ -77,7 +76,7 @@ export async function checkInternetConnection(): Promise<ConnectionStatusInfo> {
       };
     }
   } catch {
-    // Expected in browser due to CORS on 1.1.1; probe reachability via no-cors fetch
+    // Expected in browser due to CORS on 1.1.1.1; probe reachability via no-cors fetch
   }
 
   const controller = new AbortController();
@@ -120,7 +119,7 @@ export async function checkInternetConnection(): Promise<ConnectionStatusInfo> {
         state: 'online',
         checkedAt: timestamp,
         latencyMs: Math.round(performance.now() - startedAt),
-        targetUrl: 'https://1.1.1.1',
+        targetUrl: PRIMARY_CHECK_URL,
         errorDetail: null,
       };
     } catch {
@@ -129,7 +128,7 @@ export async function checkInternetConnection(): Promise<ConnectionStatusInfo> {
         checkedAt: timestamp,
         latencyMs: null,
         targetUrl: PRIMARY_CHECK_URL,
-        errorDetail: 'Dış ağ yanıt vermiyor',
+        errorDetail: 'Dış ağ yanıt vermiyor (3 sn zaman aşımı)',
       };
     }
   }

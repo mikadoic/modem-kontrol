@@ -1,16 +1,20 @@
-﻿import type { CapacitorConfig } from '@capacitor/cli';
+import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.canbilgisayar.ztekontrol',
-  appName: 'Modem Kontrol',
+  appId: 'com.zte.h298a.manager',
+  appName: 'ZTE H298A Yönetici',
   webDir: 'dist',
+  server: {
+    androidScheme: 'http',
+    cleartext: true,
+  },
   plugins: {
     CapacitorHttp: {
       enabled: true,
     },
   },
-  server: {
-    cleartext: true,
+  android: {
+    allowMixedContent: true,
   },
 };
 

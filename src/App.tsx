@@ -3,12 +3,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConfirmRebootModal } from './components/ConfirmRebootModal';
 import { ConnectionStatusCard } from './components/ConnectionStatusCard';
 import { RebootCountdownCard } from './components/RebootCountdownCard';
+import { RouterModelSelector } from './components/RouterModelSelector';
 import { SettingsPanel } from './components/SettingsPanel';
 import { checkInternetConnection } from './services/networkService';
-import { rebootZteH298ARouter } from './services/zteRouterService';
+import { rebootSelectedRouter } from './services/routerService';
 import {
   ConnectionStatusInfo,
+  getRouterModelOption,
   RebootProcessState,
+  RouterModel,
   RouterSettings,
   ThemeMode,
 } from './types/router';
@@ -33,7 +36,7 @@ export default function App() {
     state: 'checking',
     checkedAt: null,
     latencyMs: null,
-    targetUrl: 'https://1.1.1',
+    targetUrl: 'https://1.1.1.1',
     errorDetail: null,
   });
 
@@ -45,6 +48,7 @@ export default function App() {
   });
 
   const countdownTimerRef = useRef<number | null>(null);
+  const selectedModelOption = getRouterModelOption(settings.model);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -117,19 +121,30 @@ export default function App() {
     setSettings(saved);
   };
 
+  const handleQuickModelChange = (model: RouterModel) => {
+    const saved = saveRouterSettings({
+      ...settings,
+      model,
+    });
+    setSettings(saved);
+  };
+
   const handleStartReboot = async () => {
     setIsConfirmModalOpen(false);
     setActiveTab('control');
 
     setRebootProcess({
       stage: 'fetching_login_token',
-      stageMessage: 'Modem giriş sayfasından Frm_Logintoken alınıyor...',
+      stageMessage:
+        settings.model === 'tplink_w8961n'
+          ? 'TP-Link giriş sayfasından oturum bilgileri alınıyor...'
+          : 'ZTE XML servisinden Frm_Logintoken alınıyor...',
       errorMessage: null,
       secondsRemaining: REBOOT_COUNTDOWN_SECONDS,
     });
 
     try {
-      await rebootZteH298ARouter(settings, (stage, message) => {
+      await rebootSelectedRouter(settings, (stage, message) => {
         setRebootProcess((prev) => ({
           ...prev,
           stage,
@@ -176,7 +191,7 @@ export default function App() {
           <div className="flex items-center gap-2.5 min-w-0">
             <Router className="h-5 w-5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
             <span className="truncate text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              ZTE H298A Yönetici
+              Modem Yöneticisi
             </span>
           </div>
 
@@ -199,9 +214,9 @@ export default function App() {
       <main className="mx-auto max-w-6xl px-4 pt-5 pb-24 sm:px-6 lg:pb-12">
         {/* Quiet unboxed device metadata */}
         <div className="mb-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-          <span>ZTE ZXHN H298A</span>
+          <span>{selectedModelOption.label}</span>
           <span aria-hidden="true">·</span>
-          <span className="font-mono-tabular">TTN.27_260410</span>
+          <span className="font-mono-tabular">{selectedModelOption.firmwareLabel}</span>
           <span aria-hidden="true">·</span>
           <span className="font-mono-tabular">Yerel Ağ: {settings.ipAddress}</span>
         </div>
@@ -221,20 +236,28 @@ export default function App() {
 
             <RebootCountdownCard
               process={rebootProcess}
+              routerModelLabel={selectedModelOption.label}
               totalSeconds={REBOOT_COUNTDOWN_SECONDS}
               onReset={handleResetRebootState}
               onCheckConnectionNow={handleCheckConnection}
             />
 
-            {/* Primary Reboot Action */}
+            {/* Primary Reboot Action & Quick Router Model Selection */}
             <section className="rounded-3xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+              <RouterModelSelector
+                value={settings.model}
+                onChange={handleQuickModelChange}
+                disabled={isRebootBusy}
+                label="Modem Modeli"
+              />
+
+              <div className="mt-5 flex flex-col gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 dark:border-slate-800">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                     Modem Kontrolü
                   </h2>
                   <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Modeme otomatik giriş yaparak güvenli yeniden başlatma komutu gönderir.
+                    Seçili modeme otomatik giriş yaparak güvenli yeniden başlatma komutu gönderir.
                   </p>
                 </div>
 
@@ -297,6 +320,7 @@ export default function App() {
       <ConfirmRebootModal
         isOpen={isConfirmModalOpen}
         routerIp={settings.ipAddress}
+        routerModelLabel={selectedModelOption.label}
         onCancel={() => setIsConfirmModalOpen(false)}
         onConfirm={handleStartReboot}
       />

@@ -1,7 +1,8 @@
 import { Check, Eye, EyeOff, RotateCcw, Save } from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
-import { RouterSettings } from '../types/router';
+import { RouterModel, RouterSettings } from '../types/router';
 import { DEFAULT_ROUTER_SETTINGS } from '../utils/storage';
+import { RouterModelSelector } from './RouterModelSelector';
 
 interface SettingsPanelProps {
   settings: RouterSettings;
@@ -9,6 +10,7 @@ interface SettingsPanelProps {
 }
 
 export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
+  const [model, setModel] = useState<RouterModel>(settings.model);
   const [ipAddress, setIpAddress] = useState(settings.ipAddress);
   const [username, setUsername] = useState(settings.username);
   const [password, setPassword] = useState(settings.password);
@@ -16,6 +18,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
   const [savedFeedback, setSavedFeedback] = useState(false);
 
   useEffect(() => {
+    setModel(settings.model);
     setIpAddress(settings.ipAddress);
     setUsername(settings.username);
     setPassword(settings.password);
@@ -24,6 +27,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     onSave({
+      model,
       ipAddress: ipAddress.trim() || DEFAULT_ROUTER_SETTINGS.ipAddress,
       username: username.trim() || DEFAULT_ROUTER_SETTINGS.username,
       password,
@@ -33,6 +37,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
   };
 
   const handleResetDefaults = () => {
+    setModel(DEFAULT_ROUTER_SETTINGS.model);
     setIpAddress(DEFAULT_ROUTER_SETTINGS.ipAddress);
     setUsername(DEFAULT_ROUTER_SETTINGS.username);
     setPassword('');
@@ -62,6 +67,8 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
       </div>
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        <RouterModelSelector value={model} onChange={setModel} />
+
         <div>
           <label
             htmlFor="router-ip"

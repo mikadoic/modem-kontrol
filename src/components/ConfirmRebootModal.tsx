@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 interface ConfirmRebootModalProps {
   isOpen: boolean;
   routerIp: string;
+  routerModelLabel: string;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -11,6 +12,7 @@ interface ConfirmRebootModalProps {
 export function ConfirmRebootModal({
   isOpen,
   routerIp,
+  routerModelLabel,
   onCancel,
   onConfirm,
 }: ConfirmRebootModalProps) {
@@ -66,7 +68,7 @@ export function ConfirmRebootModal({
           <span className="font-mono-tabular font-medium text-slate-800 dark:text-slate-200">
             {routerIp}
           </span>{' '}
-          adresindeki ZTE ZXHN H298A modemi yeniden başlatılacak. Bu işlem sırasında internet ve
+          adresindeki {routerModelLabel} modemi yeniden başlatılacak. Bu işlem sırasında internet ve
           Wi-Fi bağlantısı yaklaşık 2 dakika boyunca kesilecektir.
         </p>
 

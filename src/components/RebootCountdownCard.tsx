@@ -3,6 +3,7 @@ import { RebootProcessState } from '../types/router';
 
 interface RebootCountdownCardProps {
   process: RebootProcessState;
+  routerModelLabel: string;
   totalSeconds: number;
   onReset: () => void;
   onCheckConnectionNow: () => void;
@@ -10,6 +11,7 @@ interface RebootCountdownCardProps {
 
 export function RebootCountdownCard({
   process,
+  routerModelLabel,
   totalSeconds,
   onReset,
   onCheckConnectionNow,
@@ -40,7 +42,7 @@ export function RebootCountdownCard({
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            ZTE ZXHN H298A · Yeniden Başlatma İşlemi
+            {routerModelLabel} · Yeniden Başlatma İşlemi
           </p>
           <h3 className="mt-1 text-lg font-bold text-slate-900 dark:text-slate-100">
             {isError

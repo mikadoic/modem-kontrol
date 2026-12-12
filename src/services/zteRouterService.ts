@@ -1,66 +1,28 @@
-import { Capacitor, CapacitorHttp, HttpResponse } from '@capacitor/core';
+import { CapacitorHttp, HttpResponse } from '@capacitor/core';
 import { RebootStage, RouterSettings } from '../types/router';
 import { sha256Hex } from '../utils/crypto';
+import {
+  buildRouterErrorHint,
+  encodeFormBody,
+  extractCookiesFromHeaders,
+  mergeCookies,
+  toResponseText,
+} from '../utils/httpHelpers';
 import { normalizeRouterHost } from '../utils/storage';
 
 export interface RebootProgressCallback {
   (stage: RebootStage, message: string): void;
 }
 
-const HTTP_TIMEOUT_MS = 10000;
+const HTTP_TIMEOUT_MS = 8000;
 
-function extractCookiesFromHeaders(headers: Record<string, string> | undefined): string {
-  if (!headers) return '';
-  const cookieValues: string[] = [];
-
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === 'set-cookie' && value) {
-      const parts = value.split(/,(?=[^;]+=[^;]+)/);
-      for (const part of parts) {
-        const pair = part.split(';')[0]?.trim();
-        if (pair) {
-          cookieValues.push(pair);
-        }
-      }
-    }
+export function extractFrmLoginToken(payload: string): string | null {
+  const xmlMatch = payload.match(/<Frm_Logintoken>\s*([^<\s]+)\s*<\/Frm_Logintoken>/i);
+  if (xmlMatch?.[1]) {
+    return xmlMatch[1].trim();
   }
-  return cookieValues.join('; ');
-}
 
-function mergeCookies(existing: string, incoming: string): string {
-  if (!incoming) return existing;
-  if (!existing) return incoming;
-
-  const map = new Map<string, string>();
-  for (const entry of [...existing.split(';'), ...incoming.split(';')]) {
-    const trimmed = entry.trim();
-    if (!trimmed) continue;
-    const eqIndex = trimmed.indexOf('=');
-    if (eqIndex > 0) {
-      map.set(trimmed.slice(0, eqIndex).trim(), trimmed.slice(eqIndex + 1).trim());
-    }
-  }
-  return Array.from(map.entries())
-    .map(([k, v]) => `${k}=${v}`)
-    .join('; ');
-}
-
-function toResponseText(response: HttpResponse): string {
-  if (typeof response.data === 'string') {
-    return response.data;
-  }
-  if (response.data == null) {
-    return '';
-  }
-  try {
-    return JSON.stringify(response.data);
-  } catch {
-    return String(response.data);
-  }
-}
-
-export function extractFrmLoginToken(html: string): string | null {
-  const patterns = [
+  const fallbackPatterns = [
     /getObj\(["']Frm_Logintoken["']\)\.value\s*=\s*["']([^"']+)["']/i,
     /setValue\(["']Frm_Logintoken["']\s*,\s*["']([^"']+)["']\)/i,
     /<input[^>]*name=["']Frm_Logintoken["'][^>]*value=["']([^"']+)["']/i,
@@ -69,8 +31,8 @@ export function extractFrmLoginToken(html: string): string | null {
     /Frm_Logintoken\s*=\s*["']?([a-zA-Z0-9_-]+)["']?/i,
   ];
 
-  for (const pattern of patterns) {
-    const match = html.match(pattern);
+  for (const pattern of fallbackPatterns) {
+    const match = payload.match(pattern);
     if (match?.[1]) {
       return match[1].trim();
     }
@@ -78,8 +40,9 @@ export function extractFrmLoginToken(html: string): string | null {
   return null;
 }
 
-export function extractSessionToken(html: string): string | null {
+export function extractSessionToken(payload: string): string | null {
   const patterns = [
+    /<_sessionTOKEN>\s*([^<\s]+)\s*<\/_sessionTOKEN>/i,
     /var\s+_sessionTOKEN\s*=\s*["']([^"']+)["']/i,
     /getObj\(["']_sessionTOKEN["']\)\.value\s*=\s*["']([^"']+)["']/i,
     /<input[^>]*name=["']_sessionTOKEN["'][^>]*value=["']([^"']+)["']/i,
@@ -89,7 +52,7 @@ export function extractSessionToken(html: string): string | null {
   ];
 
   for (const pattern of patterns) {
-    const match = html.match(pattern);
+    const match = payload.match(pattern);
     if (match?.[1]) {
       return match[1].trim();
     }
@@ -97,38 +60,27 @@ export function extractSessionToken(html: string): string | null {
   return null;
 }
 
-function encodeFormBody(fields: Record<string, string>): string {
-  return Object.entries(fields)
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-    .join('&');
-}
-
-function buildErrorHint(error: unknown, routerBaseUrl: string): string {
-  const rawMessage = error instanceof Error ? error.message : String(error ?? '');
-  const isBrowser = !Capacitor.isNativePlatform();
-
-  if (isBrowser) {
-    return `${routerBaseUrl} adresine tarayıcı önizlemesinden erişilemedi (${rawMessage || 'CORS / yerel ağ engeli'}). Android cihazda CapacitorHttp üzerinden yerel ağa doğrudan bağlanır.`;
+function extractRebootPostEndpoint(html: string, baseUrl: string, fallbackUrl: string): string {
+  const vueDataMatch = html.match(/["']([^"']*\?_type=vueData&_tag=[^"']+)["']/i);
+  if (vueDataMatch?.[1]) {
+    const path = vueDataMatch[1].startsWith('/') ? vueDataMatch[1] : `/${vueDataMatch[1]}`;
+    return `${baseUrl}${path}`;
   }
 
-  if (/timeout|timed out/i.test(rawMessage)) {
-    return `Modeme bağlanırken zaman aşımı oluştu (${routerBaseUrl}). Telefonun modem Wi-Fi ağına bağlı olduğundan emin olun.`;
+  if (fallbackUrl.includes('_type=menuView')) {
+    return fallbackUrl.replace('_type=menuView', '_type=vueData');
   }
 
-  if (/cleartext|network|connect|refused|unreachable/i.test(rawMessage)) {
-    return `Modem IP adresine (${routerBaseUrl}) ulaşılamıyor. Wi-Fi bağlantısını ve IP ayarını kontrol edin.`;
-  }
-
-  return rawMessage || 'Modem ile iletişim sırasında beklenmeyen bir hata oluştu.';
+  return fallbackUrl;
 }
 
 /**
- * Executes the full ZTE ZXHN H298A (TTN.27_260410) login & reboot sequence:
- * 1. GET http://<ip>/ -> extract Frm_Logintoken via regex
- * 2. Compute SHA-256(password + Frm_Logintoken) via Web Crypto API
- * 3. POST login credentials to http://<ip>/
- * 4. GET System Management -> Reboot page -> extract _sessionTOKEN
- * 5. POST reboot action with _sessionTOKEN
+ * ZTE ZXHN H298A (TTN.27) login & reboot sequence:
+ * 1. GET http://<IP>/?_type=loginData&_tag=login_entry -> read <Frm_Logintoken> XML tag (fallback to main HTML)
+ * 2. Compute SHA-256(password + token) via Web Crypto API
+ * 3. POST login credentials -> store Set-Cookie (SID=...)
+ * 4. GET reboot view -> extract _sessionTOKEN
+ * 5. POST IF_ACTION=Reboot & _sessionTOKEN
  */
 export async function rebootZteH298ARouter(
   settings: RouterSettings,
@@ -146,36 +98,84 @@ export async function rebootZteH298ARouter(
   const baseUrl = `http://${host}`;
   let cookieJar = '';
 
-  // Step 1: Fetch login page and extract Frm_Logintoken
-  onProgress('fetching_login_token', 'Modem giriş sayfasından Frm_Logintoken alınıyor...');
+  onProgress('fetching_login_token', 'ZTE XML servisinden Frm_Logintoken alınıyor...');
 
-  let loginPageResponse: HttpResponse;
+  const loginXmlUrl = `${baseUrl}/?_type=loginData&_tag=login_entry`;
+  const loginXmlTokenUrl = `${baseUrl}/?_type=loginData&_tag=login_token`;
+  let loginToken: string | null = null;
+  let loginPostUrl = loginXmlUrl;
+
   try {
-    loginPageResponse = await CapacitorHttp.get({
-      url: `${baseUrl}/`,
+    const xmlResponse = await CapacitorHttp.get({
+      url: loginXmlUrl,
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        Referer: `${baseUrl}/`,
+      },
       connectTimeout: HTTP_TIMEOUT_MS,
       readTimeout: HTTP_TIMEOUT_MS,
     });
+    cookieJar = mergeCookies(cookieJar, extractCookiesFromHeaders(xmlResponse.headers));
+    loginToken = extractFrmLoginToken(toResponseText(xmlResponse));
   } catch (err) {
-    throw new Error(buildErrorHint(err, baseUrl));
+    throw new Error(buildRouterErrorHint(err, baseUrl));
   }
 
-  cookieJar = mergeCookies(cookieJar, extractCookiesFromHeaders(loginPageResponse.headers));
-  const loginHtml = toResponseText(loginPageResponse);
-  const loginToken = extractFrmLoginToken(loginHtml);
+  if (!loginToken) {
+    try {
+      const homeResponse = await CapacitorHttp.get({
+        url: `${baseUrl}/`,
+        headers: cookieJar ? { Cookie: cookieJar } : undefined,
+        connectTimeout: HTTP_TIMEOUT_MS,
+        readTimeout: HTTP_TIMEOUT_MS,
+      });
+      cookieJar = mergeCookies(cookieJar, extractCookiesFromHeaders(homeResponse.headers));
+      const homeHtml = toResponseText(homeResponse);
+      loginToken = extractFrmLoginToken(homeHtml);
+
+      if (loginToken) {
+        loginPostUrl = `${baseUrl}/`;
+      } else {
+        for (const candidateXmlUrl of [loginXmlUrl, loginXmlTokenUrl]) {
+          const retryHeaders: Record<string, string> = {
+            'X-Requested-With': 'XMLHttpRequest',
+            Referer: `${baseUrl}/`,
+          };
+          if (cookieJar) {
+            retryHeaders.Cookie = cookieJar;
+          }
+          const retryRes = await CapacitorHttp.get({
+            url: candidateXmlUrl,
+            headers: retryHeaders,
+            connectTimeout: HTTP_TIMEOUT_MS,
+            readTimeout: HTTP_TIMEOUT_MS,
+          });
+          cookieJar = mergeCookies(cookieJar, extractCookiesFromHeaders(retryRes.headers));
+          const retryToken = extractFrmLoginToken(toResponseText(retryRes));
+          if (retryToken) {
+            loginToken = retryToken;
+            loginPostUrl = loginXmlUrl;
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      throw new Error(buildRouterErrorHint(err, baseUrl));
+    }
+  }
 
   if (!loginToken) {
     throw new Error(
-      'Frm_Logintoken değeri okunamadı. Modem başka bir oturumda açık olabilir veya farklı bir yazılım sürümü çalışıyor olabilir.'
+      'Frm_Logintoken değeri okunamadı. Modem başka bir oturumda açık olabilir veya XML giriş yanıtı boş döndü.'
     );
   }
 
-  // Step 2: Hash password + Frm_Logintoken using Web Crypto API SHA-256
-  onProgress('authenticating', 'SHA-256 özeti oluşturuluyor ve modeme giriş yapılıyor...');
+  onProgress('authenticating', 'SHA-256 özeti oluşturuluyor ve ZTE modeme giriş yapılıyor...');
   const hashedPassword = await sha256Hex(`${settings.password}${loginToken}`);
 
   const loginHeaders: Record<string, string> = {
     'Content-Type': 'application/x-www-form-urlencoded',
+    'X-Requested-With': 'XMLHttpRequest',
     Referer: `${baseUrl}/`,
     Origin: baseUrl,
   };
@@ -188,49 +188,59 @@ export async function rebootZteH298ARouter(
     Username: settings.username.trim(),
     Password: hashedPassword,
     Frm_Logintoken: loginToken,
-    frashnum: '',
   });
 
   let loginPostResponse: HttpResponse;
   try {
     loginPostResponse = await CapacitorHttp.post({
-      url: `${baseUrl}/`,
+      url: loginPostUrl,
       headers: loginHeaders,
       data: loginBody,
       connectTimeout: HTTP_TIMEOUT_MS,
       readTimeout: HTTP_TIMEOUT_MS,
     });
   } catch (err) {
-    throw new Error(buildErrorHint(err, baseUrl));
+    throw new Error(buildRouterErrorHint(err, baseUrl));
   }
 
   cookieJar = mergeCookies(cookieJar, extractCookiesFromHeaders(loginPostResponse.headers));
-  const postHtml = toResponseText(loginPostResponse);
+  const postText = toResponseText(loginPostResponse);
 
-  const hasLoginFailure =
-    /login_err|ERR_USER|Password Error|Hatalı|kullanıcı adı veya şifre/i.test(postHtml) ||
-    (extractFrmLoginToken(postHtml) !== null && !/template\.gch|getpage\.gch/i.test(postHtml));
+  const hasSidCookie = /(?:^|;\s*)SID=[^;]+/i.test(cookieJar);
+  const hasExplicitLoginError =
+    /<login_err(?:_msg)?[^>]*>[^<]*\S|<login_err>\s*1\s*<\/login_err>|login_err_msg|ERR_USER|Password Error|Hatalı|kullanıcı adı veya şifre/i.test(
+      postText
+    );
+  const returnedNewLoginTokenWithoutSid =
+    !hasSidCookie &&
+    extractFrmLoginToken(postText) !== null &&
+    !/<login_need_refresh>\s*1\s*<\/login_need_refresh>|template\.gch|getpage\.gch/i.test(postText);
 
-  if (hasLoginFailure) {
+  if (hasExplicitLoginError || returnedNewLoginTokenWithoutSid) {
     throw new Error(
-      'Modem girişi başarısız. Kullanıcı adı veya şifreyi ayarlardan kontrol edin.'
+      'ZTE modem girişi başarısız. Kullanıcı adı veya şifreyi ayarlardan kontrol edin.'
     );
   }
 
-  // Step 3: Navigate to System Management -> Reboot page and read _sessionTOKEN
-  onProgress('fetching_session_token', 'System Management > Reboot sayfasından _sessionTOKEN alınıyor...');
+  onProgress('fetching_session_token', 'Yeniden başlatma sayfasından _sessionTOKEN okunuyor...');
 
-  const rebootCandidatePaths = [
+  const rebootViewPaths = [
+    '/?_type=menuView&_tag=reboot_t.lp',
+    '/?_type=menuView&_tag=dev_restart_t.lp',
+    '/?_type=menuView&_tag=manager_dev_conf_t.lp',
+    '/?_type=menuView&_tag=dev_reboot_t.lp',
+    '/?_type=menuView&_tag=reboot_m',
+    '/?_type=menuData&_tag=reboot_t.lp',
+    '/',
     '/getpage.gch?pid=1002&nextpage=manager_dev_conf_t.gch',
     '/getpage.gch?pid=1002&nextpage=manager_dev_restart_t.gch',
-    '/getpage.gch?pid=1002&nextpage=dev_reboot_t.gch',
-    '/getpage.gch?pid=1002&nextpage=system_management_reboot_t.gch',
   ];
 
-  let rebootPageUrl = `${baseUrl}${rebootCandidatePaths[0]}`;
+  let rebootPageUrl = `${baseUrl}${rebootViewPaths[0]}`;
+  let rebootPostUrl = `${baseUrl}/?_type=vueData&_tag=reboot_t.lp`;
   let sessionToken: string | null = null;
 
-  for (const path of rebootCandidatePaths) {
+  for (const path of rebootViewPaths) {
     const candidateUrl = `${baseUrl}${path}`;
     const pageHeaders: Record<string, string> = {
       Referer: `${baseUrl}/`,
@@ -247,71 +257,53 @@ export async function rebootZteH298ARouter(
         readTimeout: HTTP_TIMEOUT_MS,
       });
       cookieJar = mergeCookies(cookieJar, extractCookiesFromHeaders(pageResponse.headers));
-      const pageHtml = toResponseText(pageResponse);
-      const token = extractSessionToken(pageHtml);
+      const pageContent = toResponseText(pageResponse);
+      const token = extractSessionToken(pageContent);
 
       if (token) {
         sessionToken = token;
         rebootPageUrl = candidateUrl;
+        rebootPostUrl = extractRebootPostEndpoint(pageContent, baseUrl, candidateUrl);
         break;
       }
-    } catch {
-      // Try next known ZTE H298A reboot path
-    }
-  }
 
-  // Fallback: inspect template.gch for dynamic reboot page reference
-  if (!sessionToken) {
-    try {
-      const templateHeaders: Record<string, string> = {
-        Referer: `${baseUrl}/`,
-      };
-      if (cookieJar) {
-        templateHeaders.Cookie = cookieJar;
-      }
-      const templateRes = await CapacitorHttp.get({
-        url: `${baseUrl}/template.gch`,
-        headers: templateHeaders,
-        connectTimeout: HTTP_TIMEOUT_MS,
-        readTimeout: HTTP_TIMEOUT_MS,
-      });
-      cookieJar = mergeCookies(cookieJar, extractCookiesFromHeaders(templateRes.headers));
-      const templateHtml = toResponseText(templateRes);
-      const nextPageMatch = templateHtml.match(
-        /nextpage=([a-zA-Z0-9_]*(?:reboot|restart|dev_conf)[a-zA-Z0-9_]*\.gch)/i
+      const dynamicTagMatch = pageContent.match(
+        /(\/\?_type=(?:menuView|menuData)&_tag=[a-zA-Z0-9_.-]*(?:reboot|restart)[a-zA-Z0-9_.-]*)/i
       );
-
-      if (nextPageMatch?.[1]) {
-        const discoveredUrl = `${baseUrl}/getpage.gch?pid=1002&nextpage=${nextPageMatch[1]}`;
-        const rebootRes = await CapacitorHttp.get({
+      if (dynamicTagMatch?.[1]) {
+        const discoveredUrl = `${baseUrl}${dynamicTagMatch[1]}`;
+        const discoveredRes = await CapacitorHttp.get({
           url: discoveredUrl,
-          headers: templateHeaders,
+          headers: pageHeaders,
           connectTimeout: HTTP_TIMEOUT_MS,
           readTimeout: HTTP_TIMEOUT_MS,
         });
-        cookieJar = mergeCookies(cookieJar, extractCookiesFromHeaders(rebootRes.headers));
-        const discoveredToken = extractSessionToken(toResponseText(rebootRes));
+        cookieJar = mergeCookies(cookieJar, extractCookiesFromHeaders(discoveredRes.headers));
+        const discoveredContent = toResponseText(discoveredRes);
+        const discoveredToken = extractSessionToken(discoveredContent);
         if (discoveredToken) {
           sessionToken = discoveredToken;
           rebootPageUrl = discoveredUrl;
+          rebootPostUrl = extractRebootPostEndpoint(discoveredContent, baseUrl, discoveredUrl);
+          break;
         }
       }
     } catch {
-      // Handled by check below
+      // Try next ZTE V9 reboot view path
     }
   }
 
   if (!sessionToken) {
     throw new Error(
-      'Yeniden başlatma sayfasından _sessionTOKEN alınamadı. Oturum açma yetkisi veya menü yolu doğrulanamadı.'
+      'Yeniden başlatma sayfasından _sessionTOKEN alınamadı. Oturum çerezi (SID) veya menü yolu doğrulanamadı.'
     );
   }
 
-  // Step 4: Trigger ZTE H298A reboot POST request
-  onProgress('sending_reboot', 'Modeme yeniden başlatma komutu gönderiliyor...');
+  onProgress('sending_reboot', 'ZTE modeme yeniden başlatma komutu (IF_ACTION=Reboot) gönderiliyor...');
 
   const rebootHeaders: Record<string, string> = {
     'Content-Type': 'application/x-www-form-urlencoded',
+    'X-Requested-With': 'XMLHttpRequest',
     Referer: rebootPageUrl,
     Origin: baseUrl,
   };
@@ -320,27 +312,52 @@ export async function rebootZteH298ARouter(
   }
 
   const rebootBody = encodeFormBody({
-    IF_ACTION: 'devrestart',
-    IF_ERRORSTR: 'SUCC',
-    IF_ERRORPARAM: 'SUCC',
-    IF_ERRORTYPE: '-1',
-    flag: '1',
+    IF_ACTION: 'Reboot',
     _sessionTOKEN: sessionToken,
   });
 
   try {
-    await CapacitorHttp.post({
-      url: rebootPageUrl,
+    const rebootRes = await CapacitorHttp.post({
+      url: rebootPostUrl,
       headers: rebootHeaders,
       data: rebootBody,
       connectTimeout: HTTP_TIMEOUT_MS,
       readTimeout: HTTP_TIMEOUT_MS,
     });
+    const rebootResText = toResponseText(rebootRes);
+
+    if (rebootRes.status >= 400 || /Invalid|_sessionTOKEN error/i.test(rebootResText)) {
+      const fallbackPostUrls = [
+        `${baseUrl}/?_type=vueData&_tag=reboot_t.lp`,
+        `${baseUrl}/?_type=vueData&_tag=dev_restart`,
+        `${baseUrl}/?_type=vueData&_tag=reboot`,
+        `${baseUrl}/`,
+      ].filter((u) => u !== rebootPostUrl);
+
+      for (const fallbackUrl of fallbackPostUrls) {
+        try {
+          const retryRes = await CapacitorHttp.post({
+            url: fallbackUrl,
+            headers: rebootHeaders,
+            data: rebootBody,
+            connectTimeout: HTTP_TIMEOUT_MS,
+            readTimeout: HTTP_TIMEOUT_MS,
+          });
+          if (retryRes.status >= 200 && retryRes.status < 400) {
+            break;
+          }
+        } catch (retryErr) {
+          const msg = retryErr instanceof Error ? retryErr.message : String(retryErr ?? '');
+          if (/reset|closed|eof|broken pipe/i.test(msg)) {
+            break;
+          }
+        }
+      }
+    }
   } catch (err) {
-    // Some modems drop the socket immediately as they begin rebooting; only fail if connection wasn't established
     const msg = err instanceof Error ? err.message : String(err ?? '');
     if (!/reset|closed|eof|broken pipe/i.test(msg)) {
-      throw new Error(buildErrorHint(err, baseUrl));
+      throw new Error(buildRouterErrorHint(err, baseUrl));
     }
   }
 }

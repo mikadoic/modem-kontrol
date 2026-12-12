@@ -40,7 +40,7 @@ export function ConnectionStatusCard({
       : 'İnternet Yok (Çevrimdışı)';
 
   const descriptionText = isChecking
-    ? 'Dış ağ erişimi (https://1.1.1) test ediliyor.'
+    ? 'Dış ağ erişimi (https://1.1.1.1) test ediliyor.'
     : isOnline
       ? 'Dış ağa erişim sorunsuz çalışıyor.'
       : status.errorDetail || 'Dış ağa ulaşılamıyor. Modem veya hat bağlantısını kontrol edin.';
