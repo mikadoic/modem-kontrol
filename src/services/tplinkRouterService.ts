@@ -19,10 +19,6 @@ interface TpLinkCookies {
   rawJar: string;
 }
 
-/**
- * Pure TypeScript RFC 1321 MD5 implementation returning a 32-character lowercase hex digest.
- * Supports UTF-8 strings via TextEncoder.
- */
 export function md5(str: string): string {
   const bytes = new TextEncoder().encode(str);
   const bitLen = bytes.length * 8;
@@ -156,29 +152,6 @@ function buildCookieHeader(cookies: TpLinkCookies): string {
   return pairs.join('; ');
 }
 
-function getHeaderCaseInsensitive(
-  headers: Record<string, string> | undefined,
-  targetName: string
-): string {
-  if (!headers) return '';
-  const lowerTarget = targetName.toLowerCase();
-  for (const [k, v] of Object.entries(headers)) {
-    if (k.toLowerCase() === lowerTarget && v) {
-      return String(v);
-    }
-  }
-  return '';
-}
-
-/**
- * TP-Link TD-W8961N (login_security.html / rpSys.html) authentic HTML login & reboot flow:
- * 1. GET http://<IP>/login_security.html -> extract C0 & C1 Set-Cookie values
- * 2. Compute 32-char lowercase hex MD5 digests for username and password
- * 3. POST http://<IP>/Forms/login_security_1 with:
- *    tipsFlag=0&timevalue=0&Login_Name=<username>&Login_Pwd=Ha2S%2BeOKqmzA6nrlmTeh7w%3D%3D&uiWebLoginhiddenUsername=<md5_username>&uiWebLoginhiddenPassword=<md5_password>
- *    Update C0/C1 from Set-Cookie, then verify session via GET http://<IP>/rpSys.html
- * 4. GET http://<IP>/maintenance/tools_system.htm -> POST http://<IP>/Forms/tools_system_1 with restoreFlag=0
- */
 export async function rebootTpLinkW8961NRouter(
   settings: RouterSettings,
   onProgress: RebootProgressCallback
@@ -206,7 +179,6 @@ export async function rebootTpLinkW8961NRouter(
     rawJar: '',
   };
 
-  // Step 1: GET /login_security.html -> extract C0 & C1 cookies
   onProgress(
     'fetching_login_token',
     'TP-Link login_security.html sayfasından C0 ve C1 çerezleri alınıyor...'
@@ -225,21 +197,20 @@ export async function rebootTpLinkW8961NRouter(
 
   cookies = updateTpLinkCookies(cookies, loginPageResponse.headers);
 
-  // Step 2: Compute MD5 digests for username and password
   onProgress('authenticating', 'MD5 özeti hesaplanıyor ve TP-Link modeme giriş yapılıyor...');
 
   const md5Username = md5(trimmedUsername);
   const md5Password = md5(settings.password);
 
-  // Step 3: POST /Forms/login_security_1 with exact case-sensitive Login_Form payload
-  const loginCookieHeader = buildCookieHeader(cookies);
+  // TrendChip/TP-Link TD-W8961N oturum açıldıktan sonra C0=MD5(username) ve C1=MD5(password) çerezlerini kullanır
+  const initialCookieHeader = buildCookieHeader(cookies);
   const loginHeaders: Record<string, string> = {
     'Content-Type': 'application/x-www-form-urlencoded',
     Referer: loginPageUrl,
     Origin: baseUrl,
   };
-  if (loginCookieHeader) {
-    loginHeaders.Cookie = loginCookieHeader;
+  if (initialCookieHeader) {
+    loginHeaders.Cookie = initialCookieHeader;
   }
 
   const loginBody = encodeFormBody({
@@ -257,7 +228,6 @@ export async function rebootTpLinkW8961NRouter(
       url: loginPostUrl,
       headers: loginHeaders,
       data: loginBody,
-      disableRedirects: true,
       connectTimeout: HTTP_TIMEOUT_MS,
       readTimeout: HTTP_TIMEOUT_MS,
     });
@@ -267,14 +237,22 @@ export async function rebootTpLinkW8961NRouter(
 
   cookies = updateTpLinkCookies(cookies, loginPostResponse.headers);
 
-  // Verify session via GET /rpSys.html
-  const rpCookieHeader = buildCookieHeader(cookies);
+  // Sunucu yanıt başlığından yeni C0/C1 çerezleri alınamadıysa MD5 değerleriyle güncelle
+  if (!cookies.c0 || cookies.c0 === 'N00') {
+    cookies.c0 = md5Username;
+  }
+  if (!cookies.c1 || cookies.c1 === 'N00') {
+    cookies.c1 = md5Password;
+  }
+
+  const activeCookieHeader = buildCookieHeader(cookies);
+
   let rpResponse: HttpResponse;
   try {
     rpResponse = await CapacitorHttp.get({
       url: rpSysUrl,
       headers: {
-        ...(rpCookieHeader ? { Cookie: rpCookieHeader } : {}),
+        Cookie: activeCookieHeader,
         Referer: loginPageUrl,
       },
       connectTimeout: HTTP_TIMEOUT_MS,
@@ -285,32 +263,24 @@ export async function rebootTpLinkW8961NRouter(
   }
 
   cookies = updateTpLinkCookies(cookies, rpResponse.headers);
-  const rpHtml = toResponseText(rpResponse);
-  const rpLocation = getHeaderCaseInsensitive(rpResponse.headers, 'location');
+  const rpHtml = toResponseText(rpResponse.data);
 
-  if (
-    /login_security\.html/i.test(rpHtml) ||
-    /login_security\.html/i.test(rpLocation) ||
-    /name=["']Login_Form["']/i.test(rpHtml)
-  ) {
+  if (rpHtml.includes('Login_Form') || rpHtml.includes('login_security_1')) {
     throw new Error(
-      'TP-Link modem girişi başarısız (rpSys.html yerine login_security.html döndü). Kullanıcı adı veya şifreyi kontrol edin.'
+      'TP-Link modem girişi başarısız (oturum doğrulanamadı). Kullanıcı adı veya şifreyi kontrol edin.'
     );
   }
 
-  // Step 4: GET /maintenance/tools_system.htm then POST /Forms/tools_system_1 with restoreFlag=0
-  onProgress(
-    'fetching_session_token',
-    'TP-Link maintenance/tools_system.htm sayfası ziyaret ediliyor...'
-  );
+  // Adım 4: Bakım -> Yeniden Başlat sayfasını ziyaret et ve komutu gönder
+  onProgress('rebooting', 'TP-Link yeniden başlatma komutu gönderiliyor...');
 
-  const toolsCookieHeader = buildCookieHeader(cookies);
-  let toolsResponse: HttpResponse;
+  const finalCookieHeader = buildCookieHeader(cookies);
+
   try {
-    toolsResponse = await CapacitorHttp.get({
+    await CapacitorHttp.get({
       url: toolsSystemUrl,
       headers: {
-        ...(toolsCookieHeader ? { Cookie: toolsCookieHeader } : {}),
+        Cookie: finalCookieHeader,
         Referer: rpSysUrl,
       },
       connectTimeout: HTTP_TIMEOUT_MS,
@@ -320,62 +290,31 @@ export async function rebootTpLinkW8961NRouter(
     throw new Error(buildRouterErrorHint(err, baseUrl));
   }
 
-  cookies = updateTpLinkCookies(cookies, toolsResponse.headers);
-  const toolsHtml = toResponseText(toolsResponse);
-
-  if (/login_security\.html/i.test(toolsHtml) || /name=["']Login_Form["']/i.test(toolsHtml)) {
-    throw new Error(
-      'TP-Link oturumu geçersiz (tools_system.htm erişilemedi). Lütfen giriş bilgilerinizi kontrol edin.'
-    );
-  }
-
-  onProgress(
-    'sending_reboot',
-    'TP-Link modeme yeniden başlatma komutu (restoreFlag=0) gönderiliyor...'
-  );
-
-  const rebootCookieHeader = buildCookieHeader(cookies);
-  const rebootHeaders: Record<string, string> = {
-    'Content-Type': 'application/x-www-form-urlencoded',
-    Referer: toolsSystemUrl,
-    Origin: baseUrl,
-  };
-  if (rebootCookieHeader) {
-    rebootHeaders.Cookie = rebootCookieHeader;
-  }
-
-  const rebootBody = encodeFormBody({
-    restoreFlag: '0',
-  });
-
+  let rebootResponse: HttpResponse;
   try {
-    const rebootRes = await CapacitorHttp.post({
+    rebootResponse = await CapacitorHttp.post({
       url: toolsPostUrl,
-      headers: rebootHeaders,
-      data: rebootBody,
-      disableRedirects: true,
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Cookie: finalCookieHeader,
+        Referer: toolsSystemUrl,
+        Origin: baseUrl,
+      },
+      data: 'restoreFlag=0',
       connectTimeout: HTTP_TIMEOUT_MS,
       readTimeout: HTTP_TIMEOUT_MS,
     });
-
-    const rebootText = toResponseText(rebootRes);
-    const rebootLocation = getHeaderCaseInsensitive(rebootRes.headers, 'location');
-    const isSuccessStatus =
-      rebootRes.status === 200 ||
-      rebootRes.status === 303 ||
-      /progress\.htm/i.test(rebootLocation) ||
-      /progress\.htm/i.test(rebootText);
-
-    if (!isSuccessStatus) {
-      throw new Error(`TP-Link yeniden başlatma isteği reddedildi (HTTP ${rebootRes.status}).`);
-    }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err ?? '');
-    if (!/reset|closed|eof|broken pipe/i.test(msg)) {
-      if (err instanceof Error && err.message.includes('yeniden başlatma isteği reddedildi')) {
-        throw err;
-      }
-      throw new Error(buildRouterErrorHint(err, baseUrl));
+    // Modem komutu alır almaz bağlantıyı keserse ağ kopması normaldir, başarılı say
+    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    if (msg.includes('reset') || msg.includes('eof') || msg.includes('closed') || msg.includes('timeout')) {
+      return;
     }
+    throw new Error(buildRouterErrorHint(err, baseUrl));
+  }
+
+  const rebootHtml = toResponseText(rebootResponse.data);
+  if (rebootHtml.includes('Login_Form') || rebootHtml.includes('login_security_1')) {
+    throw new Error('Oturum süresi dolduğu için TP-Link yeniden başlatma komutu reddedildi.');
   }
 }
