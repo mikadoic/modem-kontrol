@@ -48,7 +48,11 @@ function buildTpLinkAutomationScript(username: string, password: string): string
   return `
     (function () {
       try {
-        var href = (window.location && window.location.href) ? window.location.href : '';
+        if (window.__modemAutoActionDone || window.__modemAutoLoopActive) {
+          return;
+        }
+        window.__modemAutoLoopActive = true;
+
         var sendMsg = function (payload) {
           if (window.mobileApp && typeof window.mobileApp.postMessage === 'function') {
             window.mobileApp.postMessage(payload);
@@ -59,20 +63,53 @@ function buildTpLinkAutomationScript(username: string, password: string): string
         window.alert = function () {};
         window.confirm = function () { return true; };
 
-        if (href.indexOf('progress.htm') !== -1 || href.indexOf('Forms/tools_system_1') !== -1) {
-          showStepBanner('4. Komut onaylandı · WebView 3 sn içinde kapatılıyor...');
-          sendMsg({ type: 'step', step: 4, statusLine: '4. Komut onaylandı', completed: true });
-          return;
-        }
+        var maxAttempts = 25; // 25 * 400ms = 10 seconds max
+        var attempts = 0;
 
-        if (href.indexOf('login_security.html') !== -1 || (document.Login_Form && document.Login_Form.Login_Name)) {
-          sendMsg({ type: 'step', step: 1, statusLine: '1. Giriş sayfası açıldı' });
-          showStepBanner('1. Giriş sayfası açıldı -> 2. Şifre giriliyor...');
+        var stopLoop = function () {
+          window.__modemAutoLoopActive = false;
+          if (window.__modemAutoTimer) {
+            clearInterval(window.__modemAutoTimer);
+            window.__modemAutoTimer = null;
+          }
+        };
 
-          if (!window.__tpLinkLoginSubmitted && document.Login_Form) {
-            window.__tpLinkLoginSubmitted = true;
-            document.Login_Form.Login_Name.value = ${safeUser};
-            document.Login_Form.Login_Pwd.value = ${safePass};
+        var checkAndRun = function () {
+          attempts++;
+          if (window.__modemAutoActionDone) {
+            stopLoop();
+            return;
+          }
+
+          var href = (window.location && window.location.href) ? window.location.href : '';
+
+          if (href.indexOf('progress.htm') !== -1 || href.indexOf('Forms/tools_system_1') !== -1) {
+            window.__modemAutoActionDone = true;
+            stopLoop();
+            showStepBanner('4. Komut onaylandı · WebView 3 sn içinde kapatılıyor...');
+            sendMsg({ type: 'step', step: 4, statusLine: '4. Komut onaylandı', completed: true });
+            return;
+          }
+
+          // 1. Login form check
+          var nameInput = document.querySelector('input[name="Login_Name"]');
+          var pwdInput = document.querySelector('input[name="Login_Pwd"]');
+          if (nameInput && pwdInput) {
+            window.__modemAutoActionDone = true;
+            stopLoop();
+
+            sendMsg({ type: 'step', step: 1, statusLine: '1. Giriş sayfası açıldı' });
+            showStepBanner('1. Giriş sayfası açıldı -> 2. Şifre giriliyor...');
+
+            nameInput.focus();
+            nameInput.value = ${safeUser};
+            nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+            nameInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+            pwdInput.focus();
+            pwdInput.value = ${safePass};
+            pwdInput.dispatchEvent(new Event('input', { bubbles: true }));
+            pwdInput.dispatchEvent(new Event('change', { bubbles: true }));
 
             sendMsg({ type: 'step', step: 2, statusLine: '2. Şifre girildi' });
             showStepBanner('2. Şifre girildi -> Giriş yapılıyor...');
@@ -80,33 +117,41 @@ function buildTpLinkAutomationScript(username: string, password: string): string
             setTimeout(function () {
               if (typeof window.checkForm === 'function') {
                 window.checkForm();
-              } else if (typeof window.doLogin === 'function') {
-                window.doLogin();
-              } else if (document.Login_Form && typeof document.Login_Form.submit === 'function') {
-                document.Login_Form.submit();
+              } else {
+                var loginBtn = document.querySelector('input[name="texttpLoginBtn"]');
+                if (loginBtn && typeof loginBtn.click === 'function') {
+                  loginBtn.click();
+                } else {
+                  var fallbackBtn = document.querySelector('input[type="submit"], button[type="submit"]');
+                  if (fallbackBtn && typeof fallbackBtn.click === 'function') {
+                    fallbackBtn.click();
+                  } else if (document.Login_Form && typeof document.Login_Form.submit === 'function') {
+                    document.Login_Form.submit();
+                  }
+                }
               }
             }, 150);
+            return;
           }
-          return;
-        }
 
-        var isToolsPage =
-          href.indexOf('tools_system.htm') !== -1 ||
-          document.querySelector('input[name="restoreFlag"]') !== null;
+          // 2. tools_system.htm reboot form check
+          var restoreZero = document.querySelector('input[name="restoreFlag"][value="0"]');
+          var anyRestore = document.querySelector('input[name="restoreFlag"]');
+          if (href.indexOf('tools_system.htm') !== -1 || anyRestore) {
+            window.__modemAutoActionDone = true;
+            stopLoop();
 
-        if (isToolsPage) {
-          sendMsg({ type: 'step', step: 3, statusLine: '3. Yeniden başlatma sayfasına gidildi' });
-          showStepBanner('3. Yeniden başlatma sayfasına gidildi -> Komut gönderiliyor...');
-
-          if (!window.__tpLinkRebootSubmitted) {
-            window.__tpLinkRebootSubmitted = true;
             window.confirm = function () { return true; };
+            window.alert = function () {};
 
-            var radioZero = document.querySelector('input[name="restoreFlag"][value="0"]');
-            if (radioZero) {
-              radioZero.checked = true;
-              if (typeof radioZero.click === 'function') {
-                radioZero.click();
+            sendMsg({ type: 'step', step: 3, statusLine: '3. Yeniden başlatma sayfasına gidildi' });
+            showStepBanner('3. Yeniden başlatma sayfasına gidildi -> Komut gönderiliyor...');
+
+            if (restoreZero) {
+              restoreZero.checked = true;
+              restoreZero.dispatchEvent(new Event('change', { bubbles: true }));
+              if (typeof restoreZero.click === 'function') {
+                restoreZero.click();
               }
             }
 
@@ -114,7 +159,7 @@ function buildTpLinkAutomationScript(username: string, password: string): string
               sendMsg({ type: 'step', step: 4, statusLine: '4. Komut onaylandı', completed: true });
               showStepBanner('4. Komut onaylandı · WebView 3 sn içinde kapatılıyor...');
 
-              var targetForm = (radioZero && radioZero.form) ? radioZero.form : document.forms[0];
+              var targetForm = (restoreZero && restoreZero.form) ? restoreZero.form : document.forms[0];
               var submitBtn = document.querySelector(
                 'input[name*="restart" i], input[value*="Restart" i], input[value*="Reboot" i], input[value*="Yeniden" i], input[type="submit"], button[type="submit"]'
               );
@@ -134,18 +179,34 @@ function buildTpLinkAutomationScript(username: string, password: string): string
                 }
               }, 350);
             }, 250);
+            return;
           }
-          return;
-        }
 
-        if (href.indexOf('rpSys.html') !== -1 || document.querySelector('frameset, frame')) {
-          sendMsg({ type: 'step', step: 3, statusLine: '3. Yeniden başlatma sayfasına gidildi' });
-          if (!window.__tpLinkNavigatedToTools) {
-            window.__tpLinkNavigatedToTools = true;
+          // 3. Authenticated main menu / frameset (rpSys.html) check
+          if (
+            href.indexOf('rpSys.html') !== -1 ||
+            document.querySelector('frameset, frame') !== null ||
+            document.querySelector('#mainFrame, #topFrame, #menu, .menu') !== null
+          ) {
+            window.__modemAutoActionDone = true;
+            stopLoop();
+            sendMsg({ type: 'step', step: 3, statusLine: '3. Yeniden başlatma sayfasına gidildi' });
+            showStepBanner('3. Yeniden başlatma sayfasına yönlendiriliyor...');
             window.location.href = '/maintenance/tools_system.htm';
+            return;
           }
+
+          if (attempts >= maxAttempts) {
+            stopLoop();
+          }
+        };
+
+        checkAndRun();
+        if (!window.__modemAutoActionDone) {
+          window.__modemAutoTimer = setInterval(checkAndRun, 400);
         }
       } catch (e) {
+        window.__modemAutoLoopActive = false;
         if (window.mobileApp && typeof window.mobileApp.postMessage === 'function') {
           window.mobileApp.postMessage({
             type: 'error',
@@ -164,6 +225,11 @@ function buildZteAutomationScript(username: string, password: string): string {
   return `
     (function () {
       try {
+        if (window.__modemAutoActionDone || window.__modemAutoLoopActive) {
+          return;
+        }
+        window.__modemAutoLoopActive = true;
+
         var sendMsg = function (payload) {
           if (window.mobileApp && typeof window.mobileApp.postMessage === 'function') {
             window.mobileApp.postMessage(payload);
@@ -173,6 +239,17 @@ function buildZteAutomationScript(username: string, password: string): string {
 
         window.alert = function () {};
         window.confirm = function () { return true; };
+
+        var maxAttempts = 25; // 25 * 400ms = 10 seconds max
+        var attempts = 0;
+
+        var stopLoop = function () {
+          window.__modemAutoLoopActive = false;
+          if (window.__modemAutoTimer) {
+            clearInterval(window.__modemAutoTimer);
+            window.__modemAutoTimer = null;
+          }
+        };
 
         var collectDocs = function () {
           var docs = [document];
@@ -208,7 +285,13 @@ function buildZteAutomationScript(username: string, password: string): string {
           return null;
         };
 
-        var runStep = function () {
+        var checkAndRun = function () {
+          attempts++;
+          if (window.__modemAutoActionDone) {
+            stopLoop();
+            return;
+          }
+
           var docs = collectDocs();
           var userField = null;
           var passField = null;
@@ -222,36 +305,37 @@ function buildZteAutomationScript(username: string, password: string): string {
             }
           }
 
-          if (userField && passField && passField.offsetParent !== null) {
+          // 1. Login screen check
+          if (userField && passField && passField.offsetParent !== null && !window.__zteLoginSubmitted) {
+            window.__zteLoginSubmitted = true;
             sendMsg({ type: 'step', step: 1, statusLine: '1. Giriş sayfası açıldı' });
             showStepBanner('1. Giriş sayfası açıldı -> 2. Şifre giriliyor...');
 
-            if (!window.__zteLoginSubmitted) {
-              window.__zteLoginSubmitted = true;
-              setInputValue(userField, ${safeUser});
-              setInputValue(passField, ${safePass});
-              sendMsg({ type: 'step', step: 2, statusLine: '2. Şifre girildi' });
-              showStepBanner('2. Şifre girildi -> Giriş yapılıyor...');
+            setInputValue(userField, ${safeUser});
+            setInputValue(passField, ${safePass});
 
-              setTimeout(function () {
-                var loginBtn = null;
-                for (var d2 = 0; d2 < docs.length; d2++) {
-                  loginBtn = docs[d2].querySelector('#LoginId, #Btn_Login, button[type="submit"], input[type="submit"]');
-                  if (loginBtn) break;
-                }
-                if (!loginBtn) {
-                  loginBtn = findMatchingClickable(docs, /^(Giriş|Giriş Yap|Login|Oturum Aç)$/i);
-                }
-                if (loginBtn && typeof loginBtn.click === 'function') {
-                  loginBtn.click();
-                } else if (typeof window.doLogin === 'function') {
-                  window.doLogin();
-                }
-              }, 200);
-            }
+            sendMsg({ type: 'step', step: 2, statusLine: '2. Şifre girildi' });
+            showStepBanner('2. Şifre girildi -> Giriş yapılıyor...');
+
+            setTimeout(function () {
+              var loginBtn = null;
+              for (var d2 = 0; d2 < docs.length; d2++) {
+                loginBtn = docs[d2].querySelector('#LoginId, #Btn_Login, button[type="submit"], input[type="submit"]');
+                if (loginBtn) break;
+              }
+              if (!loginBtn) {
+                loginBtn = findMatchingClickable(docs, /^(Giriş|Giriş Yap|Login|Oturum Aç)$/i);
+              }
+              if (loginBtn && typeof loginBtn.click === 'function') {
+                loginBtn.click();
+              } else if (typeof window.doLogin === 'function') {
+                window.doLogin();
+              }
+            }, 150);
             return;
           }
 
+          // 2. Confirm dialog check after reboot trigger
           var confirmBtn = null;
           for (var d3 = 0; d3 < docs.length; d3++) {
             confirmBtn = docs[d3].querySelector('#confirmOK, #alert_ok, .confirmOK');
@@ -262,14 +346,16 @@ function buildZteAutomationScript(username: string, password: string): string {
             confirmBtn = findMatchingClickable(docs, /^(Tamam|Evet|Onayla|OK|Confirm)$/i);
           }
 
-          if (confirmBtn && confirmBtn.offsetParent !== null && window.__zteRebootTriggered && !window.__zteRebootConfirmed) {
-            window.__zteRebootConfirmed = true;
+          if (confirmBtn && confirmBtn.offsetParent !== null && window.__zteRebootTriggered && !window.__modemAutoActionDone) {
+            window.__modemAutoActionDone = true;
+            stopLoop();
             confirmBtn.click();
             showStepBanner('4. Komut onaylandı · WebView 3 sn içinde kapatılıyor...');
             sendMsg({ type: 'step', step: 4, statusLine: '4. Komut onaylandı', completed: true });
             return;
           }
 
+          // 3. Reboot button check
           var restartBtn = null;
           for (var d4 = 0; d4 < docs.length; d4++) {
             restartBtn = docs[d4].querySelector('#Btn_restart, input[id*="restart" i], button[id*="restart" i], input[id*="reboot" i], button[id*="reboot" i]');
@@ -278,14 +364,15 @@ function buildZteAutomationScript(username: string, password: string): string {
           }
 
           if (restartBtn && !window.__zteRebootTriggered) {
+            window.__zteRebootTriggered = true;
             sendMsg({ type: 'step', step: 3, statusLine: '3. Yeniden başlatma sayfasına gidildi' });
             showStepBanner('3. Yeniden başlatma sayfasına gidildi -> Onaylanıyor...');
-            window.__zteRebootTriggered = true;
             restartBtn.click();
-            setTimeout(runStep, 500);
+
             setTimeout(function () {
-              if (!window.__zteRebootConfirmed) {
-                window.__zteRebootConfirmed = true;
+              if (!window.__modemAutoActionDone) {
+                window.__modemAutoActionDone = true;
+                stopLoop();
                 showStepBanner('4. Komut onaylandı · WebView 3 sn içinde kapatılıyor...');
                 sendMsg({ type: 'step', step: 4, statusLine: '4. Komut onaylandı', completed: true });
               }
@@ -293,6 +380,7 @@ function buildZteAutomationScript(username: string, password: string): string {
             return;
           }
 
+          // 4. Navigate to System Management > Reboot tab
           if (!window.__zteRebootTriggered) {
             var rebootMenu = null;
             for (var d5 = 0; d5 < docs.length; d5++) {
@@ -303,11 +391,11 @@ function buildZteAutomationScript(username: string, password: string): string {
             if (!rebootMenu) {
               rebootMenu = findMatchingClickable(docs, /^(Yeniden Başlat|Reboot|Restart|Cihazı Yeniden Başlat)$/i);
             }
-            if (rebootMenu) {
+            if (rebootMenu && !window.__zteRebootMenuClicked) {
+              window.__zteRebootMenuClicked = true;
               sendMsg({ type: 'step', step: 3, statusLine: '3. Yeniden başlatma sayfasına gidildi' });
               showStepBanner('3. Yeniden başlatma sekmesi açılıyor...');
               rebootMenu.click();
-              setTimeout(runStep, 600);
               return;
             }
 
@@ -324,18 +412,21 @@ function buildZteAutomationScript(username: string, password: string): string {
               window.__zteMenuExpanded = true;
               showStepBanner('Sistem Yönetimi menüsü açılıyor...');
               sysMgmtMenu.click();
-              setTimeout(runStep, 600);
+              return;
             }
+          }
+
+          if (attempts >= maxAttempts) {
+            stopLoop();
           }
         };
 
-        runStep();
-        if (!window.__ztePoller) {
-          window.__ztePoller = setInterval(function () {
-            if (!window.__zteRebootConfirmed) runStep();
-          }, 900);
+        checkAndRun();
+        if (!window.__modemAutoActionDone) {
+          window.__modemAutoTimer = setInterval(checkAndRun, 400);
         }
       } catch (e) {
+        window.__modemAutoLoopActive = false;
         if (window.mobileApp && typeof window.mobileApp.postMessage === 'function') {
           window.mobileApp.postMessage({
             type: 'error',
@@ -355,8 +446,9 @@ function getAutomationScript(model: RouterModel, settings: RouterSettings): stri
 }
 
 /**
- * Opens the router web interface inside a real native Android WebView using @capgo/inappbrowser
- * and injects login/reboot automation scripts on every browserPageLoaded & urlChangeEvent.
+ * Registers all InAppBrowser listeners strictly BEFORE calling openWebView,
+ * injects self-polling 400ms/10s scripts on browserPageLoaded, urlChangeEvent,
+ * and as a 1.5s fallback timer after openWebView resolves.
  */
 export async function startLiveWebViewAutomation(
   settings: RouterSettings,
@@ -378,8 +470,13 @@ export async function startLiveWebViewAutomation(
   let webviewId: string | undefined;
   let isCleanedUp = false;
   let highestStep: 0 | LiveStepNumber = 0;
+  let fallbackTimerId: number | null = null;
 
   const cleanupListeners = async () => {
+    if (fallbackTimerId !== null) {
+      window.clearTimeout(fallbackTimerId);
+      fallbackTimerId = null;
+    }
     for (const handle of handles) {
       try {
         await handle.remove();
@@ -395,13 +492,21 @@ export async function startLiveWebViewAutomation(
     try {
       const code = getAutomationScript(settings.model, settings);
       await InAppBrowser.executeScript({
-        id: webviewId,
+        ...(webviewId ? { id: webviewId } : {}),
         code,
       });
     } catch {
       // Page may still be transitioning
     }
   };
+
+  // 1. Register all event listeners strictly BEFORE openWebView
+  handles.push(
+    await InAppBrowser.addListener('browserPageLoaded', () => {
+      if (isCleanedUp) return;
+      void injectCurrentScript();
+    })
+  );
 
   handles.push(
     await InAppBrowser.addListener('urlChangeEvent', (event) => {
@@ -417,14 +522,7 @@ export async function startLiveWebViewAutomation(
       }
       window.setTimeout(() => {
         void injectCurrentScript();
-      }, 150);
-    })
-  );
-
-  handles.push(
-    await InAppBrowser.addListener('browserPageLoaded', () => {
-      if (isCleanedUp) return;
-      void injectCurrentScript();
+      }, 200);
     })
   );
 
@@ -487,6 +585,7 @@ export async function startLiveWebViewAutomation(
   callbacks.onUrlChange(baseUrl);
   callbacks.onStep(1, '1. Giriş sayfası açıldı');
 
+  // 2. Open WebView after listeners are attached
   try {
     const opened = await InAppBrowser.openWebView({
       url: baseUrl,
@@ -507,6 +606,11 @@ export async function startLiveWebViewAutomation(
       err instanceof Error ? err.message : 'Gömülü canlı tarayıcı başlatılamadı.'
     );
   }
+
+  // 3. Fallback injection 1.5s after openWebView in case initial page load fired early
+  fallbackTimerId = window.setTimeout(() => {
+    void injectCurrentScript();
+  }, 1500);
 
   return {
     close: async () => {
