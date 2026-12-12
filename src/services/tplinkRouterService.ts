@@ -11,11 +11,101 @@ import { normalizeRouterHost } from '../utils/storage';
 import { RebootProgressCallback } from './zteRouterService';
 
 const HTTP_TIMEOUT_MS = 8000;
+const TP_LINK_MASKED_LOGIN_PWD = 'Ha2S+eOKqmzA6nrlmTeh7w==';
 
 interface TpLinkCookies {
   c0: string;
   c1: string;
   rawJar: string;
+}
+
+/**
+ * Pure TypeScript RFC 1321 MD5 implementation returning a 32-character lowercase hex digest.
+ * Supports UTF-8 strings via TextEncoder.
+ */
+export function md5(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  const bitLen = bytes.length * 8;
+  const paddedLen = (((bytes.length + 8) >> 6) + 1) << 6;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, bitLen >>> 0, true);
+  view.setUint32(paddedLen - 4, Math.floor(bitLen / 0x100000000), true);
+
+  const s = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+  ];
+
+  const k = new Uint32Array(64);
+  for (let i = 0; i < 64; i++) {
+    k[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
+  }
+
+  let a0 = 0x67452301;
+  let b0 = 0xefcdab89;
+  let c0 = 0x98badcfe;
+  let d0 = 0x10325476;
+
+  const m = new Uint32Array(16);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      m[i] = view.getUint32(offset + i * 4, true);
+    }
+
+    let a = a0;
+    let b = b0;
+    let c = c0;
+    let d = d0;
+
+    for (let i = 0; i < 64; i++) {
+      let f = 0;
+      let g = 0;
+
+      if (i < 16) {
+        f = (b & c) | (~b & d);
+        g = i;
+      } else if (i < 32) {
+        f = (d & b) | (~d & c);
+        g = (5 * i + 1) % 16;
+      } else if (i < 48) {
+        f = b ^ c ^ d;
+        g = (3 * i + 5) % 16;
+      } else {
+        f = c ^ (b | ~d);
+        g = (7 * i) % 16;
+      }
+
+      const temp = d;
+      d = c;
+      c = b;
+      const sum = (a + f + k[i] + m[g]) >>> 0;
+      const rotated = ((sum << s[i]) | (sum >>> (32 - s[i]))) >>> 0;
+      b = (b + rotated) >>> 0;
+      a = temp;
+    }
+
+    a0 = (a0 + a) >>> 0;
+    b0 = (b0 + b) >>> 0;
+    c0 = (c0 + c) >>> 0;
+    d0 = (d0 + d) >>> 0;
+  }
+
+  const toHexLE = (word: number): string => {
+    let hex = '';
+    for (let i = 0; i < 4; i++) {
+      hex += ((word >>> (i * 8)) & 0xff).toString(16).padStart(2, '0');
+    }
+    return hex;
+  };
+
+  return `${toHexLE(a0)}${toHexLE(b0)}${toHexLE(c0)}${toHexLE(d0)}`;
 }
 
 function parseCookieMap(cookieHeader: string): Map<string, string> {
@@ -66,125 +156,6 @@ function buildCookieHeader(cookies: TpLinkCookies): string {
   return pairs.join('; ');
 }
 
-function encodeWithCustomAlphabet(input: string, alphabet: string): string {
-  const bytes = new TextEncoder().encode(input);
-  let output = '';
-  let i = 0;
-
-  while (i < bytes.length) {
-    const b1 = bytes[i++] ?? 0;
-    const hasB2 = i < bytes.length;
-    const b2 = hasB2 ? bytes[i++] : 0;
-    const hasB3 = i < bytes.length;
-    const b3 = hasB3 ? bytes[i++] : 0;
-
-    const c1 = b1 >> 2;
-    const c2 = ((b1 & 0x03) << 4) | (b2 >> 4);
-    const c3 = ((b2 & 0x0f) << 2) | (b3 >> 6);
-    const c4 = b3 & 0x3f;
-
-    output += alphabet.charAt(c1);
-    output += alphabet.charAt(c2);
-    output += hasB2 ? alphabet.charAt(c3) : '=';
-    output += hasB3 ? alphabet.charAt(c4) : '=';
-  }
-
-  return output;
-}
-
-function encodeStandardBase64(input: string): string {
-  try {
-    return btoa(input);
-  } catch {
-    const bytes = new TextEncoder().encode(input);
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    return btoa(binary);
-  }
-}
-
-function generateRandomChars(length: number, charset: string): string {
-  let result = '';
-  for (let i = 0; i < length; i++) {
-    result += charset.charAt(Math.floor(Math.random() * charset.length));
-  }
-  return result;
-}
-
-/**
- * Parses password transformation logic from <script> blocks in login_security.html:
- * - Custom Base64 alphabet if defined
- * - Fixed prefix/suffix concatenated before or after Base64 (e.g., "Hu25" + btoa(password) + "==")
- * - Random 4-char prefix + Base64 + "==" if script uses Math.random() around Login_Pwd encoding
- * - Falls back to btoa(password) when no custom wrapper is found.
- */
-export function encodeTpLinkPasswordFromScript(html: string, password: string): string {
-  const scriptMatches = Array.from(html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi));
-  const scriptBody = scriptMatches.map((m) => m[1]).join('\n');
-
-  if (!scriptBody.trim()) {
-    return encodeStandardBase64(password);
-  }
-
-  // 1. Check for custom 64-character Base64 alphabet
-  const alphabetMatch = scriptBody.match(
-    /(?:keyStr|base64EncodeChars|b64\w*|encodeChars)\s*=\s*["']([A-Za-z0-9+/=_-]{64})["']/i
-  );
-  const customAlphabet = alphabetMatch?.[1] ?? null;
-
-  // 2. Check for literal prefix/suffix concatenated INSIDE the Base64 input
-  const innerConcatMatch = scriptBody.match(
-    /(?:base64\w*|encode\w*|btoa)\s*\(\s*(?:(["'][^"']+["'])\s*\+\s*)?(?:pwd|pass|password|Login_Pwd(?:\.value)?)(?:\s*\+\s*(["'][^"']+["']))?\s*\)/i
-  );
-  const innerPrefix = innerConcatMatch?.[1]?.slice(1, -1) ?? '';
-  const innerSuffix = innerConcatMatch?.[2]?.slice(1, -1) ?? '';
-
-  const base64Input = `${innerPrefix}${password}${innerSuffix}`;
-  const base64Value = customAlphabet
-    ? encodeWithCustomAlphabet(base64Input, customAlphabet)
-    : encodeStandardBase64(base64Input);
-
-  // 3. Check for literal prefix/suffix concatenated AROUND the Base64 result in Login_Pwd assignment
-  const outerAssignMatch = scriptBody.match(
-    /Login_Pwd(?:\.value)?\s*=\s*(?:(["'][^"']+["'])\s*\+\s*)?[a-zA-Z_$][a-zA-Z0-9_$.]*(?:\s*\([^)]*\))?(?:\s*\+\s*(["'][^"']+["']))?/i
-  );
-  const outerPrefix = outerAssignMatch?.[1]?.slice(1, -1) ?? '';
-  const outerSuffix = outerAssignMatch?.[2]?.slice(1, -1) ?? '';
-
-  if (outerPrefix || outerSuffix) {
-    return `${outerPrefix}${base64Value}${outerSuffix}`;
-  }
-
-  // 4. Check for dynamic random prefix + Base64 + optional "==" suffix in Login_Pwd script
-  if (/Math\.random\s*\(/i.test(scriptBody) && /Login_Pwd/i.test(scriptBody)) {
-    const charsetMatch = scriptBody.match(
-      /["']([A-Za-z0-9]{16,64})["'][\s\S]{0,160}Math\.random/i
-    ) ?? scriptBody.match(
-      /Math\.random[\s\S]{0,160}["']([A-Za-z0-9]{16,64})["']/i
-    );
-    const charset =
-      charsetMatch?.[1] ?? 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    const randomPrefix = generateRandomChars(4, charset);
-    const appendsEquals = /\+\s*["']==["']/i.test(scriptBody);
-    return `${randomPrefix}${base64Value}${appendsEquals ? '==' : ''}`;
-  }
-
-  // 5. Check for helper function return wrapping Base64 with fixed prefix/suffix
-  const helperReturnMatch = scriptBody.match(
-    /return\s+(?:(["'][^"']+["'])\s*\+\s*)?(?:out|res|result|encoded|str)(?:\s*\+\s*(["'][^"']+["']))?\s*;/i
-  );
-  const returnPrefix = helperReturnMatch?.[1]?.slice(1, -1) ?? '';
-  const returnSuffix = helperReturnMatch?.[2]?.slice(1, -1) ?? '';
-
-  if (returnPrefix || returnSuffix) {
-    return `${returnPrefix}${base64Value}${returnSuffix}`;
-  }
-
-  return base64Value;
-}
-
 function getHeaderCaseInsensitive(
   headers: Record<string, string> | undefined,
   targetName: string
@@ -200,12 +171,13 @@ function getHeaderCaseInsensitive(
 }
 
 /**
- * TP-Link TD-W8961N (V3 - rpSys.html / login_security.html) flow:
- * 1. GET http://<IP>/login_security.html -> extract C0 & C1 Set-Cookie values and parse JS password encoding
- * 2. POST http://<IP>/Forms/login_security_1 with exact Login_Form body, update C0/C1,
- *    and verify login via GET http://<IP>/rpSys.html
- * 3. GET http://<IP>/maintenance/tools_system.htm -> POST http://<IP>/Forms/tools_system_1 with restoreFlag=0
- *    (HTTP 200 or 303 progress.htm counts as success)
+ * TP-Link TD-W8961N (login_security.html / rpSys.html) authentic HTML login & reboot flow:
+ * 1. GET http://<IP>/login_security.html -> extract C0 & C1 Set-Cookie values
+ * 2. Compute 32-char lowercase hex MD5 digests for username and password
+ * 3. POST http://<IP>/Forms/login_security_1 with:
+ *    tipsFlag=0&timevalue=0&Login_Name=<username>&Login_Pwd=Ha2S%2BeOKqmzA6nrlmTeh7w%3D%3D&uiWebLoginhiddenUsername=<md5_username>&uiWebLoginhiddenPassword=<md5_password>
+ *    Update C0/C1 from Set-Cookie, then verify session via GET http://<IP>/rpSys.html
+ * 4. GET http://<IP>/maintenance/tools_system.htm -> POST http://<IP>/Forms/tools_system_1 with restoreFlag=0
  */
 export async function rebootTpLinkW8961NRouter(
   settings: RouterSettings,
@@ -216,7 +188,8 @@ export async function rebootTpLinkW8961NRouter(
     throw new Error('Modem IP adresi geçersiz. Lütfen ayarlardan IP adresini kontrol edin.');
   }
 
-  if (!settings.username.trim()) {
+  const trimmedUsername = settings.username.trim();
+  if (!trimmedUsername) {
     throw new Error('Kullanıcı adı boş bırakılamaz.');
   }
 
@@ -233,7 +206,7 @@ export async function rebootTpLinkW8961NRouter(
     rawJar: '',
   };
 
-  // Step 1: GET /login_security.html -> extract C0 & C1 cookies + password encoding logic
+  // Step 1: GET /login_security.html -> extract C0 & C1 cookies
   onProgress(
     'fetching_login_token',
     'TP-Link login_security.html sayfasından C0 ve C1 çerezleri alınıyor...'
@@ -251,12 +224,14 @@ export async function rebootTpLinkW8961NRouter(
   }
 
   cookies = updateTpLinkCookies(cookies, loginPageResponse.headers);
-  const loginHtml = toResponseText(loginPageResponse);
-  const encodedPassword = encodeTpLinkPasswordFromScript(loginHtml, settings.password);
 
-  // Step 2: POST /Forms/login_security_1 -> capture updated C0/C1 -> verify via GET /rpSys.html
-  onProgress('authenticating', 'TP-Link modem arayüzüne giriş yapılıyor...');
+  // Step 2: Compute MD5 digests for username and password
+  onProgress('authenticating', 'MD5 özeti hesaplanıyor ve TP-Link modeme giriş yapılıyor...');
 
+  const md5Username = md5(trimmedUsername);
+  const md5Password = md5(settings.password);
+
+  // Step 3: POST /Forms/login_security_1 with exact case-sensitive Login_Form payload
   const loginCookieHeader = buildCookieHeader(cookies);
   const loginHeaders: Record<string, string> = {
     'Content-Type': 'application/x-www-form-urlencoded',
@@ -269,11 +244,11 @@ export async function rebootTpLinkW8961NRouter(
 
   const loginBody = encodeFormBody({
     tipsFlag: '0',
-    timeValue: '0',
-    Login_Name: settings.username.trim(),
-    Login_Pwd: encodedPassword,
-    uiWebLoginHiddenUsername: cookies.c0,
-    uiWebLoginHiddenPassword: cookies.c1,
+    timevalue: '0',
+    Login_Name: trimmedUsername,
+    Login_Pwd: TP_LINK_MASKED_LOGIN_PWD,
+    uiWebLoginhiddenUsername: md5Username,
+    uiWebLoginhiddenPassword: md5Password,
   });
 
   let loginPostResponse: HttpResponse;
@@ -292,7 +267,7 @@ export async function rebootTpLinkW8961NRouter(
 
   cookies = updateTpLinkCookies(cookies, loginPostResponse.headers);
 
-  // Verify authentication via GET /rpSys.html
+  // Verify session via GET /rpSys.html
   const rpCookieHeader = buildCookieHeader(cookies);
   let rpResponse: HttpResponse;
   try {
@@ -323,7 +298,7 @@ export async function rebootTpLinkW8961NRouter(
     );
   }
 
-  // Step 3: Visit GET /maintenance/tools_system.htm then POST /Forms/tools_system_1 with restoreFlag=0
+  // Step 4: GET /maintenance/tools_system.htm then POST /Forms/tools_system_1 with restoreFlag=0
   onProgress(
     'fetching_session_token',
     'TP-Link maintenance/tools_system.htm sayfası ziyaret ediliyor...'

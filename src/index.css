@@ -22,10 +22,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-.pb-safe {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
-.pt-safe {
-  padding-top: env(safe-area-inset-top, 0px);
+@utility pb-safe {
+  padding-bottom: calc(max(env(safe-area-inset-bottom, 0px), 24px) + 16px);
+}
+
+@utility pb-safe-content {
+  padding-bottom: calc(max(env(safe-area-inset-bottom, 0px), 24px) + 104px);
 }

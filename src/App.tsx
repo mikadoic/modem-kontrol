@@ -184,7 +184,7 @@ export default function App() {
     rebootProcess.stage !== 'error';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 transition-colors duration-200 dark:bg-slate-950 dark:text-slate-100">
+    <div className="pt-safe pb-safe lg:pb-0 min-h-screen bg-slate-50 text-slate-900 transition-colors duration-200 dark:bg-slate-950 dark:text-slate-100">
       {/* Compact Sticky Top App Bar */}
       <header className="pt-safe sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-950/85">
         <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
@@ -211,7 +211,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-4 pt-5 pb-24 sm:px-6 lg:pb-12">
+      <main className="pb-safe-content mx-auto max-w-6xl px-4 pt-5 sm:px-6 lg:pb-12">
         {/* Quiet unboxed device metadata */}
         <div className="mb-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
           <span>{selectedModelOption.label}</span>
@@ -288,12 +288,12 @@ export default function App() {
       {/* Mobile One-Handed Bottom Thumb Navigation */}
       <nav
         aria-label="Alt gezinme"
-        className="pb-safe fixed bottom-0 left-0 right-0 z-40 grid h-14 grid-cols-2 items-center border-t border-slate-200/90 bg-white/95 backdrop-blur-md lg:hidden dark:border-slate-800/90 dark:bg-slate-950/95"
+        className="pb-safe fixed bottom-0 left-0 right-0 z-40 grid grid-cols-2 items-center border-t border-slate-200/90 bg-white/95 pt-1.5 backdrop-blur-md lg:hidden dark:border-slate-800/90 dark:bg-slate-950/95"
       >
         <button
           type="button"
           onClick={() => setActiveTab('control')}
-          className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 text-xs font-semibold transition-colors ${
+          className={`flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-semibold transition-colors ${
             activeTab === 'control'
               ? 'text-sky-600 dark:text-sky-400'
               : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -306,7 +306,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setActiveTab('settings')}
-          className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 text-xs font-semibold transition-colors ${
+          className={`flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-semibold transition-colors ${
             activeTab === 'settings'
               ? 'text-sky-600 dark:text-sky-400'
               : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
