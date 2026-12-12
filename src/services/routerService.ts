@@ -1,5 +1,5 @@
 import { RouterSettings } from '../types/router';
-import { rebootTpLinkW8961NRouter } from './tpLinkRouterService';
+import { rebootTpLinkW8961NRouter } from './tplinkRouterService';
 import { RebootProgressCallback, rebootZteH298ARouter } from './zteRouterService';
 
 export async function rebootSelectedRouter(
