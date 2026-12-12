@@ -61,3 +61,15 @@ export interface RebootProcessState {
   errorMessage: string | null;
   secondsRemaining: number;
 }
+
+export type LiveStepNumber = 1 | 2 | 3 | 4;
+
+export interface LiveAutomationState {
+  isOpen: boolean;
+  currentStep: 0 | LiveStepNumber;
+  currentUrl: string;
+  statusLine: string;
+  errorMessage: string | null;
+  isCompleted: boolean;
+  isNativeWebView: boolean;
+}

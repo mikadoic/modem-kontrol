@@ -8,9 +8,15 @@ export function extractCookiesFromHeaders(headers: Record<string, string> | unde
     if (key.toLowerCase() === 'set-cookie' && rawValue) {
       const entries = Array.isArray(rawValue)
         ? rawValue
-        : String(rawValue).split(/,(?=[^;]+=[^;]+)/);
+        : String(rawValue).split(/\r?\n|,(?=[^;]+=[^;]+)/);
       for (const part of entries) {
-        const pair = String(part).split(';')[0]?.trim();
+        const trimmed = String(part).trim();
+        if (!trimmed) continue;
+        // Skip explicit cookie deletion directives (expires in 1970 or Max-Age=0)
+        if (/expires=[^;]*1970|max-age=0/i.test(trimmed)) {
+          continue;
+        }
+        const pair = trimmed.split(';')[0]?.trim();
         if (pair) {
           cookieValues.push(pair);
         }

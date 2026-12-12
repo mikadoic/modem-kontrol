@@ -1,15 +1,22 @@
-import { Moon, Power, Router, Settings, Sun } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { Eye, Moon, Power, Router, Settings, Sun } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConfirmRebootModal } from './components/ConfirmRebootModal';
 import { ConnectionStatusCard } from './components/ConnectionStatusCard';
+import { LiveStatusCard } from './components/LiveStatusCard';
 import { RebootCountdownCard } from './components/RebootCountdownCard';
 import { RouterModelSelector } from './components/RouterModelSelector';
 import { SettingsPanel } from './components/SettingsPanel';
+import {
+  LiveAutomationSession,
+  startLiveWebViewAutomation,
+} from './services/liveAutomationService';
 import { checkInternetConnection } from './services/networkService';
 import { rebootSelectedRouter } from './services/routerService';
 import {
   ConnectionStatusInfo,
   getRouterModelOption,
+  LiveAutomationState,
   RebootProcessState,
   RouterModel,
   RouterSettings,
@@ -18,6 +25,7 @@ import {
 import {
   loadRouterSettings,
   loadThemePreference,
+  normalizeRouterHost,
   saveRouterSettings,
   saveThemePreference,
 } from './utils/storage';
@@ -47,8 +55,22 @@ export default function App() {
     secondsRemaining: REBOOT_COUNTDOWN_SECONDS,
   });
 
+  const [liveState, setLiveState] = useState<LiveAutomationState>({
+    isOpen: false,
+    currentStep: 0,
+    currentUrl: '',
+    statusLine: '',
+    errorMessage: null,
+    isCompleted: false,
+    isNativeWebView: Capacitor.isNativePlatform(),
+  });
+
   const countdownTimerRef = useRef<number | null>(null);
+  const liveSessionRef = useRef<LiveAutomationSession | null>(null);
+  const liveCompletionTimerRef = useRef<number | null>(null);
+  const liveCompletedRef = useRef(false);
   const selectedModelOption = getRouterModelOption(settings.model);
+  const liveTargetUrl = `http://${normalizeRouterHost(settings.ipAddress) || '192.168.1.1'}`;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -178,10 +200,132 @@ export default function App() {
     });
   };
 
+  const closeLiveAutomation = useCallback(async () => {
+    if (liveCompletionTimerRef.current !== null) {
+      window.clearTimeout(liveCompletionTimerRef.current);
+      liveCompletionTimerRef.current = null;
+    }
+
+    const activeSession = liveSessionRef.current;
+    liveSessionRef.current = null;
+
+    if (activeSession) {
+      await activeSession.close();
+    }
+
+    setLiveState((prev) => ({
+      ...prev,
+      isOpen: false,
+      errorMessage: null,
+    }));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (liveCompletionTimerRef.current !== null) {
+        window.clearTimeout(liveCompletionTimerRef.current);
+      }
+      if (liveSessionRef.current) {
+        void liveSessionRef.current.close();
+      }
+    };
+  }, []);
+
+  const handleOpenLiveWatch = useCallback(async () => {
+    liveCompletedRef.current = false;
+    if (liveCompletionTimerRef.current !== null) {
+      window.clearTimeout(liveCompletionTimerRef.current);
+      liveCompletionTimerRef.current = null;
+    }
+    if (liveSessionRef.current) {
+      await liveSessionRef.current.close();
+      liveSessionRef.current = null;
+    }
+
+    setActiveTab('control');
+    setLiveState({
+      isOpen: true,
+      currentStep: 1,
+      currentUrl: liveTargetUrl,
+      statusLine: '1. Giriş sayfası açılıyor...',
+      errorMessage: null,
+      isCompleted: false,
+      isNativeWebView: Capacitor.isNativePlatform(),
+    });
+
+    try {
+      const session = await startLiveWebViewAutomation(settings, {
+        onStep: (step, statusLine) => {
+          setLiveState((prev) => ({
+            ...prev,
+            currentStep: step,
+            statusLine,
+          }));
+        },
+        onUrlChange: (url) => {
+          setLiveState((prev) => ({
+            ...prev,
+            currentUrl: url,
+          }));
+        },
+        onCompleted: () => {
+          if (liveCompletedRef.current) return;
+          liveCompletedRef.current = true;
+
+          setLiveState((prev) => ({
+            ...prev,
+            currentStep: 4,
+            statusLine: '4. Komut onaylandı · WebView 3 sn sonra kapatılacak',
+            isCompleted: true,
+          }));
+
+          liveCompletionTimerRef.current = window.setTimeout(() => {
+            void closeLiveAutomation().then(() => {
+              setRebootProcess({
+                stage: 'countdown',
+                stageMessage: 'Modem yeniden başlatılıyor...',
+                errorMessage: null,
+                secondsRemaining: REBOOT_COUNTDOWN_SECONDS,
+              });
+            });
+          }, 3000);
+        },
+        onClosed: () => {
+          liveSessionRef.current = null;
+          if (liveCompletionTimerRef.current !== null) {
+            window.clearTimeout(liveCompletionTimerRef.current);
+            liveCompletionTimerRef.current = null;
+          }
+          setLiveState((prev) => ({
+            ...prev,
+            isOpen: false,
+          }));
+        },
+        onError: (message) => {
+          setLiveState((prev) => ({
+            ...prev,
+            isOpen: false,
+            errorMessage: message,
+          }));
+        },
+      });
+
+      liveSessionRef.current = session;
+    } catch (err) {
+      setLiveState((prev) => ({
+        ...prev,
+        isOpen: false,
+        errorMessage:
+          err instanceof Error ? err.message : 'Canlı tarayıcı otomasyonu başlatılamadı.',
+      }));
+    }
+  }, [settings, liveTargetUrl, closeLiveAutomation]);
+
   const isRebootBusy =
-    rebootProcess.stage !== 'idle' &&
-    rebootProcess.stage !== 'completed' &&
-    rebootProcess.stage !== 'error';
+    (rebootProcess.stage !== 'idle' &&
+      rebootProcess.stage !== 'completed' &&
+      rebootProcess.stage !== 'error') ||
+    liveState.isOpen;
 
   return (
     <div className="pt-safe pb-safe lg:pb-0 min-h-screen bg-slate-50 text-slate-900 transition-colors duration-200 dark:bg-slate-950 dark:text-slate-100">
@@ -242,6 +386,14 @@ export default function App() {
               onCheckConnectionNow={handleCheckConnection}
             />
 
+            <LiveStatusCard
+              liveState={liveState}
+              routerModelLabel={selectedModelOption.label}
+              onClose={() => {
+                void closeLiveAutomation();
+              }}
+            />
+
             {/* Primary Reboot Action & Quick Router Model Selection */}
             <section className="rounded-3xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
               <RouterModelSelector
@@ -251,25 +403,39 @@ export default function App() {
                 label="Modem Modeli"
               />
 
-              <div className="mt-5 flex flex-col gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 dark:border-slate-800">
+              <div className="mt-5 space-y-4 border-t border-slate-100 pt-5 dark:border-slate-800">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                     Modem Kontrolü
                   </h2>
                   <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Seçili modeme otomatik giriş yaparak güvenli yeniden başlatma komutu gönderir.
+                    Arka planda hızlı yeniden başlatma veya gömülü tarayıcı üzerinden adım adım canlı izleme başlatın.
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setIsConfirmModalOpen(true)}
-                  disabled={isRebootBusy}
-                  className="inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl bg-rose-600 px-6 py-3.5 text-base font-bold text-white transition-all hover:bg-rose-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:text-sm dark:bg-rose-500 dark:text-slate-950 dark:hover:bg-rose-400 whitespace-nowrap shrink-0"
-                >
-                  <Power className="h-5 w-5" aria-hidden="true" />
-                  <span>Modemi Yeniden Başlat</span>
-                </button>
+                <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setIsConfirmModalOpen(true)}
+                    disabled={isRebootBusy}
+                    className="inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl bg-rose-600 px-6 py-3.5 text-base font-bold text-white transition-all hover:bg-rose-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:text-sm dark:bg-rose-500 dark:text-slate-950 dark:hover:bg-rose-400 whitespace-nowrap shrink-0"
+                  >
+                    <Power className="h-5 w-5" aria-hidden="true" />
+                    <span>Modemi Yeniden Başlat</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleOpenLiveWatch();
+                    }}
+                    disabled={isRebootBusy}
+                    className="inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl border border-sky-200 bg-sky-50 px-5 py-3.5 text-base font-bold text-sky-800 transition-all hover:bg-sky-100 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:text-sm dark:border-sky-800/80 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-900/60 whitespace-nowrap shrink-0"
+                  >
+                    <Eye className="h-5 w-5" aria-hidden="true" />
+                    <span>Modemi Yeniden Başlat (Canlı İzle)</span>
+                  </button>
+                </div>
               </div>
             </section>
           </div>
